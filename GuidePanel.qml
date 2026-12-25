@@ -5,7 +5,7 @@ import qs.Commons as Commons
 import qs.Ui
 import "Model.js" as Model
 
-// Categories, the list, and the chosen entry, side by side.
+// Categories beside every entry as cards, or beside a list and the chosen entry.
 Item {
   id: root
 
@@ -20,14 +20,15 @@ Item {
   signal closeRequested()
   signal switchRequested(int direction)
 
+  readonly property bool cards: guide.view === "cards"
   readonly property color ink: Commons.Color.popups.text
   readonly property color dim: Util.alpha(ink, 0.65)
-  readonly property var categories: ["all", "favorites"]
+  readonly property var categories: ["all", "favorites", "new"]
     .concat(guide.catalog.categories.map(function(c) { return c.id }), ["yours", "missing"])
     .filter(function(id) { return id === "all" || id === "favorites" || Model.countIn(root.guide.entries, id, root.guide.favorites) > 0 })
   readonly property var rows: Model.visibleRows(guide.entries, category, search.text, guide.favorites)
   readonly property var selected: rows.length > 0 ? rows[Math.max(0, Math.min(selectedIndex, rows.length - 1))].row : null
-  readonly property bool canOpen: !!selected && !!selected.launch && selected.available
+  readonly property bool canOpen: !!selected && openText(selected) !== ""
 
   onOpenedChanged: {
     if (!opened) return
@@ -38,7 +39,8 @@ Item {
 
   function choose(index) {
     selectedIndex = Math.max(0, Math.min(index, rows.length - 1))
-    list.positionViewAtIndex(selectedIndex, selectedIndex === 0 ? ListView.Beginning : ListView.Contain)
+    if (cards) grid.reveal(selectedIndex)
+    else list.positionViewAtIndex(selectedIndex, selectedIndex === 0 ? ListView.Beginning : ListView.Contain)
   }
 
   function chooseCategory(id) {
@@ -52,25 +54,54 @@ Item {
     chooseCategory(categories[(at + step + categories.length) % categories.length])
   }
 
+  // Up and down keep to a column of cards; the list has only one.
+  function step(lines) {
+    if (!cards) { choose(selectedIndex + lines); return }
+    var next = selectedIndex
+    for (var i = 0; i < Math.abs(lines); i++) next = grid.beside(next, lines > 0 ? 1 : -1)
+    choose(next)
+  }
+
+  function toggleView() {
+    guide.setView(cards ? "list" : "cards")
+    Qt.callLater(function() { root.choose(root.selectedIndex) })
+  }
+
+  // What the button that opens an entry says, "" when there is nothing to open.
+  function openText(row) {
+    if (!row.launch || !row.available) return ""
+    return strings.t(row.installs ? "install" : row.category === "cli" ? "tryIt" : "open")
+  }
+
+  function categoryTitle(id) {
+    var title = strings.t("category." + id)
+    return id === "new" ? title.arg(guide.series) : title
+  }
+
+  function formatCount(count) { return Commons.I18n.formatNumber(count) }
+
   function openSelected() {
     if (!canOpen) return
     guide.open(selected)
     closeRequested()
   }
 
-  // Starring adds or removes a row in "All", so stay on the same app.
+  // Starring adds or removes a row in "All", so stay on the same app, and
+  // keep its card where it was.
   function starSelected() {
     if (!selected) return
     var id = selected.id
     var section = rows[selectedIndex] ? rows[selectedIndex].section : ""
+    var top = cards ? grid.topOf(selectedIndex) : null
     guide.toggleFavorite(id)
-    var fallback = -1
+    var target = -1
     for (var i = 0; i < rows.length; i++) {
       if (rows[i].row.id !== id) continue
-      if (rows[i].section === section) { choose(i); return }
-      fallback = i
+      target = i
+      if (rows[i].section === section) break
     }
-    choose(fallback >= 0 ? fallback : selectedIndex)
+    choose(target >= 0 ? target : selectedIndex)
+    if (cards && target >= 0) grid.holdAt(target, top)
   }
 
   function iconSource(icon) {
@@ -79,7 +110,7 @@ Item {
   }
 
   function categoryGlyph(id) {
-    return ({ favorites: "󰓎", originals: "󰆌", desktop: "󰨇", everyday: "󰚡", media: "󰥶", tui: "󰆍", cli: "󰞷",
+    return ({ favorites: "󰓎", new: "\u{F0674}", originals: "󰆌", desktop: "󰨇", everyday: "󰚡", media: "󰥶", tui: "󰆍", cli: "󰞷",
       web: "󰖟", system: "󰢻", yours: "󰀓", missing: "󰮏" })[id] || "󰀻"
   }
 
@@ -99,12 +130,16 @@ Item {
         if (search.text !== "") { search.text = ""; root.choose(0) }
         else root.closeRequested()
       }
-      else if (event.key === Qt.Key_Down) root.choose(root.selectedIndex + 1)
-      else if (event.key === Qt.Key_Up) root.choose(root.selectedIndex - 1)
-      else if (event.key === Qt.Key_PageDown) root.choose(root.selectedIndex + 10)
-      else if (event.key === Qt.Key_PageUp) root.choose(root.selectedIndex - 10)
-      else if (event.key === Qt.Key_Right) root.stepCategory(root.LayoutMirroring.enabled ? -1 : 1)
-      else if (event.key === Qt.Key_Left) root.stepCategory(root.LayoutMirroring.enabled ? 1 : -1)
+      else if (event.key === Qt.Key_Down) root.step(1)
+      else if (event.key === Qt.Key_Up) root.step(-1)
+      else if (event.key === Qt.Key_PageDown) root.step(root.cards ? 2 : 10)
+      else if (event.key === Qt.Key_PageUp) root.step(root.cards ? -2 : -10)
+      else if (event.key === Qt.Key_Right || event.key === Qt.Key_Left) {
+        var forward = Util.readingKey(event) === Qt.Key_Right ? 1 : -1
+        if (root.cards && !ctrl) root.choose(root.selectedIndex + forward)
+        else root.stepCategory(forward)
+      }
+      else if (event.key === Qt.Key_G && ctrl) root.toggleView()
       else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) root.openSelected()
       else if (event.key === Qt.Key_D && ctrl) root.starSelected()
       else if (event.key === Qt.Key_Tab) root.switchRequested(1)
@@ -121,7 +156,7 @@ Item {
 
     BorderSurface {
       id: searchBox
-      anchors { left: parent.left; right: notes.left; rightMargin: Style.spacing.xl; top: parent.top; bottom: parent.bottom }
+      anchors { left: parent.left; right: viewButton.left; rightMargin: Style.spacing.xl; top: parent.top; bottom: parent.bottom }
       radius: Style.cornerRadius
       color: Style.normalFillFor(root.ink, Commons.Color.accent)
       borderSpec: Border.controlSpec("focus", root.ink, Commons.Color.accent)
@@ -156,6 +191,16 @@ Item {
         cursorShape: Qt.IBeamCursor
         onClicked: search.forceActiveFocus()
       }
+    }
+
+    Button {
+      id: viewButton
+      anchors { right: notes.left; rightMargin: Style.spacing.xl; top: parent.top; bottom: parent.bottom }
+      bordered: true
+      foreground: root.ink
+      iconText: root.cards ? "\u{F0572}" : "\u{F0570}"
+      tooltipText: root.strings.t(root.cards ? "viewList" : "viewCards")
+      onClicked: root.toggleView()
     }
 
     Button {
@@ -200,13 +245,13 @@ Item {
         }
         Label {
           anchors { left: categoryIcon.right; leftMargin: Style.spacing.sm; right: categoryCount.left; verticalCenter: parent.verticalCenter }
-          text: root.strings.t("category." + categoryRow.modelData)
+          text: categoryRow.modelData === "new" ? root.strings.t("category.newShort").arg(root.guide.series) : root.categoryTitle(categoryRow.modelData)
           elide: Text.ElideRight
         }
         Label {
           id: categoryCount
           anchors { right: parent.right; rightMargin: Style.spacing.lg; verticalCenter: parent.verticalCenter }
-          text: Commons.I18n.formatNumber(Model.countIn(root.guide.entries, categoryRow.modelData, root.guide.favorites))
+          text: root.formatCount(Model.countIn(root.guide.entries, categoryRow.modelData, root.guide.favorites))
           color: root.dim
           font.pixelSize: Style.font.caption
         }
@@ -220,14 +265,26 @@ Item {
     }
   }
 
+  // ---- The cards
+  CardGrid {
+    id: grid
+    visible: root.cards
+    panel: root
+    anchors { left: sidebar.right; leftMargin: Style.spacing.panelGap; right: parent.right; top: sidebar.top; bottom: hint.top; bottomMargin: Style.spacing.lg }
+    rows: root.cards ? root.rows : []
+    title: search.text.trim() !== "" || root.category === "all" ? "" : root.category
+    showTips: root.category === "all" && search.text.trim() === ""
+  }
+
   // ---- The list
   ListView {
     id: list
+    visible: !root.cards
     anchors { left: sidebar.right; leftMargin: Style.spacing.panelGap; top: sidebar.top; bottom: hint.top; bottomMargin: Style.spacing.lg }
     width: Math.round((parent.width - sidebar.width - Style.spacing.panelGap * 2) * 0.46)
     clip: true
     boundsBehavior: Flickable.StopAtBounds
-    model: root.rows
+    model: root.cards ? [] : root.rows
     WheelScroll { flickable: list }
 
     delegate: Item {
@@ -247,7 +304,7 @@ Item {
         PanelSectionHeader {
           anchors { left: parent.left; leftMargin: Style.spacing.lg; bottom: parent.bottom; bottomMargin: Style.spacing.sm }
           foreground: root.ink
-          text: item.headed ? root.strings.t("category." + item.modelData.section) : ""
+          text: item.headed ? root.categoryTitle(item.modelData.section) : ""
         }
       }
 
@@ -290,21 +347,22 @@ Item {
         }
       }
     }
+  }
 
-    Label {
-      visible: root.rows.length === 0 && root.guide.probed
-      width: parent.width
-      padding: Style.spacing.xl
-      wrapMode: Text.WordWrap
-      color: root.dim
-      text: root.strings.t(search.text !== "" ? "emptySearch" : root.category === "favorites" ? "emptyFavorites" : "empty")
-    }
+  Label {
+    visible: root.rows.length === 0 && root.guide.probed
+    anchors { left: list.left; top: list.top }
+    width: root.cards ? grid.width : list.width
+    padding: Style.spacing.xl
+    wrapMode: Text.WordWrap
+    color: root.dim
+    text: root.strings.t(search.text !== "" ? "emptySearch" : root.category === "favorites" ? "emptyFavorites" : "empty")
   }
 
   // ---- The chosen entry
   Item {
     id: detail
-    visible: !!root.selected
+    visible: !root.cards && !!root.selected
     anchors { left: list.right; leftMargin: Style.spacing.panelGap; right: parent.right; top: sidebar.top; bottom: list.bottom }
     readonly property var row: root.selected || ({ id: "", name: "", description: "", features: [], shortcuts: [], command: "", icon: "", category: "", available: true, installs: false })
     readonly property bool starred: root.guide.favorites.indexOf(row.id) >= 0
@@ -375,10 +433,8 @@ Item {
               id: shortcut
               required property var modelData
               width: parent.width
-              Repeater {
-                model: shortcut.modelData.keys
-                Label { required property string modelData; width: parent.width; text: modelData; wrapMode: Text.Wrap }
-              }
+              spacing: Style.spacing.xs
+              Keycaps { width: parent.width; chords: shortcut.modelData.keys; orText: root.strings.t("or"); ink: root.ink }
               Label { visible: text !== ""; width: parent.width; text: shortcut.modelData.label; color: root.dim; font.pixelSize: Style.font.bodySmall; wrapMode: Text.Wrap }
             }
           }
@@ -403,7 +459,7 @@ Item {
         bordered: true
         selected: true
         foreground: root.ink
-        text: root.strings.t(detail.row.installs ? "install" : detail.row.category === "cli" ? "tryIt" : "open")
+        text: root.openText(detail.row)
         onClicked: root.openSelected()
       }
       Label {
@@ -429,7 +485,7 @@ Item {
     anchors { left: parent.left; bottom: parent.bottom }
     width: parent.width
     horizontalAlignment: Text.AlignHCenter
-    text: root.strings.t("hint")
+    text: root.strings.t(root.cards ? "hintCards" : "hintList")
     color: root.dim
     font.pixelSize: Style.font.caption
     elide: Text.ElideRight

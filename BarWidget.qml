@@ -64,8 +64,8 @@ BarWidget {
     bar: root.bar
     open: root.opened
     focusTarget: panel.loadedContent ? panel.loadedContent.searchField : null
-    contentWidth: panel.fittedContentWidth(Style.space(880))
-    contentHeight: panel.cappedContentHeight(Style.space(580))
+    contentWidth: panel.fittedContentWidth(Style.space(guideData.view === "cards" ? 1180 : 880))
+    contentHeight: panel.cappedContentHeight(Style.space(guideData.view === "cards" ? 780 : 580))
 
     content: GuidePanel {
       anchors.fill: parent

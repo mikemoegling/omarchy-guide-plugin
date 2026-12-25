@@ -17,13 +17,14 @@ Item {
   property string version: ""
   property var favorites: []
   property string seenVersion: ""
+  property string view: "cards"
   property bool stateLoaded: false
   property var present: ({})
   property var bindings: ({})
   property bool probed: false
 
   readonly property var catalog: {
-    try { return JSON.parse(catalogFile.text()) } catch (e) { return { categories: [], entries: [] } }
+    try { return JSON.parse(catalogFile.text()) } catch (e) { return { categories: [], entries: [], tips: [] } }
   }
   readonly property var hiddenApps: {
     var ids = ({})
@@ -44,8 +45,12 @@ Item {
     return apps
   }
   readonly property var entries: root.probed
-    ? Model.buildEntries(root.catalog, { present: root.present, desktop: root.desktopApps, hidden: root.hiddenApps, bindings: root.bindings })
+    ? Model.buildEntries(root.catalog, { present: root.present, desktop: root.desktopApps, hidden: root.hiddenApps, bindings: root.bindings, version: root.version })
     : []
+
+  readonly property var tips: Model.tipsFor(root.catalog.tips, root.bindings)
+  // "4.6.3" -> "4.6"
+  readonly property string series: root.version.split(".").slice(0, 2).join(".")
 
   readonly property bool hasNews: stateLoaded && version !== "" && seenVersion !== "" && version !== seenVersion
 
@@ -61,6 +66,14 @@ Item {
     root.favorites = Model.toggled(root.favorites, id)
     save()
   }
+
+  function setView(view) {
+    if (!root.stateLoaded) return
+    root.view = view
+    save()
+  }
+
+  function copy(text) { Util.execArgv(["wl-copy", "--", text]) }
 
   function open(entry) {
     if (entry && entry.launch && (entry.available || entry.installs)) Util.execArgv(entry.launch)
@@ -78,13 +91,14 @@ Item {
   }
 
   function save() {
-    stateFile.setText(JSON.stringify({ favorites: root.favorites, seenVersion: root.seenVersion }, null, 2) + "\n")
+    stateFile.setText(JSON.stringify({ favorites: root.favorites, seenVersion: root.seenVersion, view: root.view }, null, 2) + "\n")
   }
 
   function loadState() {
     var state = Model.parseState(stateFile.text())
     root.favorites = state.favorites
     root.seenVersion = state.seenVersion
+    root.view = state.view
     root.stateLoaded = true
     noteFirstRun()
   }

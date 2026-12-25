@@ -21,10 +21,15 @@ function releaseNotesUrl(version) {
   return clean ? RELEASES + "/tag/v" + clean : RELEASES
 }
 
+// Whether something that arrived in "4.6" is still news on this version.
+function isNew(since, version) {
+  return !!since && releaseVersion(version).split(".").slice(0, 2).join(".") === since
+}
+
 // ---- Saved state
 
 function parseState(raw) {
-  var state = { favorites: [], seenVersion: "" }
+  var state = { favorites: [], seenVersion: "", view: "cards" }
   var parsed = null
   try { parsed = JSON.parse(raw) } catch (e) { return state }
   if (!parsed || typeof parsed !== "object") return state
@@ -35,6 +40,7 @@ function parseState(raw) {
         state.favorites.push(id)
     }
   }
+  if (parsed.view === "list") state.view = "list"
   if (typeof parsed.seenVersion === "string") state.seenVersion = releaseVersion(parsed.seenVersion)
   return state
 }
@@ -103,6 +109,12 @@ function shortcutsFor(entry, bindings) {
   return found
 }
 
+// The window shortcuts that are really bound, one chord each: [{ label, keys }]
+function tipsFor(tips, bindings) {
+  return (tips || []).filter(function(tip) { return bindings[tip.action] && bindings[tip.action].length })
+    .map(function(tip) { return { label: tip.label, keys: bindings[tip.action].slice(0, 1) } })
+}
+
 // ---- What is on this system
 
 // The things the probe script has to look for.
@@ -135,6 +147,7 @@ function isAvailable(entry, system) {
 //   system.desktop   desktop id -> { id, name, comment, icon }
 //   system.hidden    desktop ids Omarchy keeps out of its launcher
 //   system.bindings  from parseBindings
+//   system.version   the Omarchy version, for what counts as new
 function buildEntries(catalog, system) {
   var claimed = Object.create(null)
   var rows = catalog.entries.map(function(entry) {
@@ -145,6 +158,7 @@ function buildEntries(catalog, system) {
       features: entry.features || [], command: entry.command || "", icon: app ? app.icon : "",
       shortcuts: shortcutsFor(entry, system.bindings),
       available: isAvailable(entry, system),
+      isNew: isNew(entry.since, system.version),
       installs: !!entry.installs && !system.present["cmd:" + entry.installs],
       launch: launchFor(entry, !!app)
     }
@@ -156,7 +170,7 @@ function buildEntries(catalog, system) {
     if (claimed[id] || system.hidden[id] || !other.name || names.indexOf(other.name.toLowerCase()) >= 0) continue
     others.push({
       id: "app:" + id, category: "yours", name: other.name, description: other.comment || "", features: [], command: "",
-      icon: other.icon, shortcuts: [], available: true, installs: false, launch: ["uwsm-app", "--", "gtk-launch", "--", id + ".desktop"]
+      icon: other.icon, shortcuts: [], available: true, isNew: false, installs: false, launch: ["uwsm-app", "--", "gtk-launch", "--", id + ".desktop"]
     })
   }
   others.sort(function(a, b) { return a.name.toLowerCase() < b.name.toLowerCase() ? -1 : 1 })
@@ -199,6 +213,7 @@ function inCategory(row, category, favorites) {
   if (!row.available) return false
   if (category === "all") return true
   if (category === "favorites") return favorites.indexOf(row.id) >= 0
+  if (category === "new") return row.isNew
   return row.category === category
 }
 
@@ -214,12 +229,55 @@ function visibleRows(rows, category, query, favorites) {
   var listed = rows.filter(function(row) { return inCategory(row, category, favorites) })
   if (category === "favorites")
     listed.sort(function(a, b) { return favorites.indexOf(a.id) - favorites.indexOf(b.id) })
-  var result = listed.map(function(row) { return { row: row, section: category === "all" ? row.category : "" } })
-  if (category !== "all") return result
-  var starred = visibleRows(rows, "favorites", "", favorites).map(function(item) { return { row: item.row, section: "favorites" } })
-  return starred.concat(result)
+  if (category !== "all") return listed.map(function(row) { return { row: row, section: "" } })
+  // "All" starts with the favorites, then what's new, then everything else.
+  function under(section) { return function(row) { return { row: row, section: section || row.category } } }
+  return rows.filter(function(row) { return inCategory(row, "favorites", favorites) })
+    .sort(function(a, b) { return favorites.indexOf(a.id) - favorites.indexOf(b.id) }).map(under("favorites"))
+    .concat(listed.filter(function(row) { return row.isNew }).map(under("new")),
+      listed.filter(function(row) { return !row.isNew }).map(under("")))
 }
 
 function countIn(rows, category, favorites) {
   return rows.filter(function(row) { return inCategory(row, category, favorites) }).length
+}
+
+// ---- The card view
+
+// The rows laid out as lines of cards, each section starting a line of its own:
+//   { heading, count, cells: [{ row, index }] }
+// index is the place in rows. heading is "" except on a section's first line;
+// title heads rows that carry no section, "" for no heading.
+function cardLines(rows, columns, title) {
+  var lines = [], first = null, section = null
+  rows.forEach(function(item, index) {
+    var current = item.section || title
+    var line = lines[lines.length - 1]
+    if (section !== current || line.cells.length >= columns) {
+      line = { heading: section !== current ? current : "", count: 0, cells: [] }
+      if (section !== current) first = line
+      section = current
+      lines.push(line)
+    }
+    line.cells.push({ row: item.row, index: index })
+    first.count++
+  })
+  return lines
+}
+
+function lineOf(lines, index) {
+  for (var i = 0; i < lines.length; i++) {
+    var cells = lines[i].cells
+    if (cells.length && index <= cells[cells.length - 1].index) return i
+  }
+  return -1
+}
+
+// The card above or below, in the same column where there is one.
+function cardBeside(lines, index, step) {
+  var at = lineOf(lines, index)
+  if (at < 0) return 0
+  var next = lines[at + step]
+  if (!next) return index
+  return next.cells[Math.min(index - lines[at].cells[0].index, next.cells.length - 1)].index
 }

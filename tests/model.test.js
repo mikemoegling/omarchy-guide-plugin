@@ -21,8 +21,10 @@ test("release notes follow the installed version", () => {
 })
 
 test("saved state survives damage", () => {
-  assert.deepEqual(M.parseState("not json"), { favorites: [], seenVersion: "" })
-  assert.deepEqual(M.parseState('{"favorites":["a","a",5,""],"seenVersion":"<b>"}'), { favorites: ["a"], seenVersion: "" })
+  assert.deepEqual(M.parseState("not json"), { favorites: [], seenVersion: "", view: "cards" })
+  assert.deepEqual(M.parseState('{"favorites":["a","a",5,""],"seenVersion":"<b>"}'), { favorites: ["a"], seenVersion: "", view: "cards" })
+  assert.equal(M.parseState('{"view":"list"}').view, "list")
+  assert.equal(M.parseState('{"view":"<b>"}').view, "cards")
   assert.deepEqual(M.toggled(["a", "b"], "a"), ["b"])
   assert.deepEqual(M.toggled(["b"], "a"), ["b", "a"])
 })
@@ -60,6 +62,43 @@ test("only what is installed can be opened, and other apps are listed", () => {
   assert.equal(M.visibleRows(rows, "all", "omacut", [])[0].row.id, "omacut")
 })
 
+test("new entries stand out only in their own release", () => {
+  assert.ok(M.isNew("4.6", "4.6.3-1"))
+  for (const other of ["4.7.0-1", "4.60.0", "", "dev"]) assert.ok(!M.isNew("4.6", other), other)
+  assert.ok(!M.isNew(undefined, ""))
+  const desktop = { folio: { name: "Files", comment: "", icon: "" }, omacut: { name: "Omacut", comment: "", icon: "" } }
+  const rows = version => M.buildEntries(catalog, system({ desktop, version }))
+  const all = M.visibleRows(rows("4.6.3"), "all", "", ["folio"])
+  assert.deepEqual(all.filter(r => r.row.id === "folio").map(r => r.section), ["favorites", "new"])
+  assert.ok(M.visibleRows(rows("4.6.3"), "originals", "", []).some(r => r.row.id === "folio"))
+  assert.equal(M.countIn(rows("4.7.0"), "new", []), 0)
+  assert.equal(M.visibleRows(rows("4.7.0"), "all", "", []).find(r => r.row.id === "folio").section, "originals")
+})
+
+test("window tips use the user's own keys", () => {
+  const tips = M.tipsFor(catalog.tips, M.parseBindings([
+    "SUPER + W / SUPER + Q → Close window\tlua\thl.dsp.window.close()",
+    'SUPER + COMMA → Act\tlua\thl.dsp.global("omarchy:ipc.notifications.act")'].join("\n")))
+  assert.deepEqual(tips, [{ label: "Act on the last notification", keys: ["Super + ,"] }, { label: "Close window", keys: ["Super + W"] }])
+  assert.deepEqual(M.tipsFor(undefined, {}), [])
+})
+
+test("cards wrap by section and the arrow keys follow the columns", () => {
+  const rows = ["a", "a", "a", "a", "b", "b"].map((section, i) => ({ row: { id: i }, section }))
+  const lines = M.cardLines(rows, 3, "")
+  assert.deepEqual(lines.map(l => [l.heading, l.count, l.cells.map(c => c.index)]),
+    [["a", 4, [0, 1, 2]], ["", 0, [3]], ["b", 2, [4, 5]]])
+  assert.equal(M.cardBeside(lines, 2, 1), 3)
+  assert.equal(M.cardBeside(lines, 3, 1), 4)
+  assert.equal(M.cardBeside(lines, 5, -1), 3)
+  assert.equal(M.cardBeside(lines, 1, -1), 1)
+  assert.equal(M.cardBeside(lines, 5, 1), 5)
+  assert.equal(M.cardBeside([], 0, 1), 0)
+  assert.equal(M.cardLines([{ row: {}, section: "" }], 3, "web")[0].heading, "web")
+  assert.equal(M.cardLines([{ row: {}, section: "" }], 3, "")[0].heading, "")
+  assert.deepEqual(M.cardLines([], 3, "web"), [])
+})
+
 test("the catalog is sound and holds nothing personal", () => {
   const ids = catalog.entries.map(e => e.id), categories = catalog.categories.map(c => c.id)
   assert.equal(new Set(ids).size, ids.length)
@@ -67,7 +106,7 @@ test("the catalog is sound and holds nothing personal", () => {
     assert.ok(categories.includes(e.category) && e.name && e.description, e.id)
     assert.ok(e.id === "snapshots" || M.launchFor(e, !!e.desktop), e.id)
   }
-  for (const c of categories) assert.ok(strings["category." + c], c)
+  for (const c of categories) assert.ok(strings["category." + c] && strings["intro." + c], c)
   const text = JSON.stringify(catalog)
   assert.doesNotMatch(text, /\/home\/|SUPER \+|@[\w.]+\.\w+/)
 })
