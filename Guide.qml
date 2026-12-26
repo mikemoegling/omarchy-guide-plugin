@@ -158,16 +158,16 @@ Item {
   // Prints back each check that holds. The checks come from the catalog.
   Process {
     id: systemProbe
-    command: ["bash", "-lc", 'root=$1; shift
+    command: ["bash", "-lc", `root=$1; shift
       for check in "$@"; do
-        what=${check#*:}
+        what=\${check#*:}
         case $check in
           cmd:*) command -v -- "$what" >/dev/null ;;
           path:*) [[ -e $root/$what ]] ;;
           glob:*) compgen -G "$what" >/dev/null ;;
           *) false ;;
         esac && printf "%s\\n" "$check"
-      done; true', "bash", root.omarchyPath].concat(Model.neededChecks(root.catalog.entries))
+      done; true`, "bash", root.omarchyPath].concat(Model.neededChecks(root.catalog.entries))
     stdout: StdioCollector {
       onStreamFinished: {
         root.present = Model.parseChecks(text)
