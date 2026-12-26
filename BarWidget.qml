@@ -7,8 +7,9 @@ import qs.Ui
 BarWidget {
   id: root
   moduleName: "mikemoegling.omarchy-guide"
-  implicitWidth: button.implicitWidth
-  implicitHeight: button.implicitHeight
+  // Fills the bar's thickness, and is as long as the icon along it.
+  implicitWidth: vertical ? barSize : button.implicitWidth
+  implicitHeight: vertical ? button.implicitHeight : barSize
 
   property bool opened: false
   property bool popoutSwitchClosing: false
