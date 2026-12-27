@@ -3,6 +3,8 @@ const { test } = require("node:test")
 const assert = require("node:assert")
 const fs = require("node:fs")
 const path = require("node:path")
+const os = require("node:os")
+const { spawnSync } = require("node:child_process")
 
 const root = path.join(__dirname, "..")
 const source = fs.readFileSync(path.join(root, "Model.js"), "utf8").replace(".pragma library", "")
@@ -27,6 +29,56 @@ test("saved state survives damage", () => {
   assert.equal(M.parseState('{"view":"<b>"}').view, "cards")
   assert.deepEqual(M.toggled(["a", "b"], "a"), ["b"])
   assert.deepEqual(M.toggled(["b"], "a"), ["b", "a"])
+})
+
+const run = argv => spawnSync(argv[0], argv.slice(1), { encoding: "utf8", maxBuffer: 1 << 26 })
+
+test("probes are bounded and print everything or nothing", () => {
+  assert.equal(run(M.probeCommand('printf "%s\\n" "$@"', ["a b", "$(id)"])).stdout, "a b\n$(id)\n")
+  const limit = 256 * 1024
+  assert.equal(run(M.probeCommand(`head -c ${limit} /dev/zero | tr "\\0" x`)).stdout.length, limit + 1)
+  assert.equal(run(M.probeCommand(`head -c ${limit + 1} /dev/zero | tr "\\0" x`)).stdout, "")
+  assert.equal(run(M.probeCommand("yes")).stdout, "")
+  const stalled = M.probeCommand("echo partial; sleep 60 & sleep 60")
+  assert.equal(stalled[3], "10")
+  stalled[3] = "1"
+  const started = Date.now()
+  const result = run(stalled)
+  assert.equal(result.status, 124)
+  assert.equal(result.stdout, "")
+  assert.ok(Date.now() - started < 5000)
+})
+
+test("one action keeps a sane number of shortcuts", () => {
+  const chords = Array.from({ length: 1000 }, (_, i) => "SUPER + F" + i).join(" / ")
+  assert.equal(M.parseBindings(chords + " → Busy\texec\tbusy")["busy"].length, 16)
+})
+
+test("setting up state never writes through a link or over a file", t => {
+  const top = fs.mkdtempSync(path.join(os.tmpdir(), "guide-test-"))
+  t.after(() => fs.rmSync(top, { recursive: true }))
+  const dir = path.join(top, "state dir"), file = path.join(dir, "state.json"), outside = path.join(top, "outside")
+  const setup = () => run(M.stateSetupCommand(dir)).status
+  assert.equal(setup(), 0)
+  assert.equal(fs.readFileSync(file, "utf8"), "{}\n")
+  assert.deepEqual(fs.readdirSync(dir), ["state.json"])
+  fs.writeFileSync(file, "mine")
+  assert.equal(setup(), 0)
+  assert.equal(fs.readFileSync(file, "utf8"), "mine")
+  fs.rmSync(file)
+  fs.symlinkSync(outside, file)
+  assert.notEqual(setup(), 0)
+  assert.ok(!fs.existsSync(outside))
+  // The name is taken between the check and the write.
+  for (const take of ['ln -s "$OUT" "$file"', 'echo mine >"$file"']) {
+    fs.rmSync(file, { force: true })
+    const argv = M.stateSetupCommand(dir)
+    argv[2] = argv[2].replace("  echo", "  " + take.replace("$OUT", outside) + "\n  echo")
+    run(argv)
+    assert.ok(!fs.existsSync(outside))
+    assert.deepEqual(fs.readdirSync(dir), ["state.json"])
+  }
+  assert.equal(fs.readFileSync(file, "utf8"), "mine\n")
 })
 
 test("shortcuts are the user's own", () => {

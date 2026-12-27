@@ -4,6 +4,39 @@
 
 var RELEASES = "https://github.com/omacom/omarchy/releases"
 var MAX_FAVORITES = 500
+var MAX_CHORDS = 16
+
+// ---- Commands the guide runs to look at the system
+
+var PROBE_SECONDS = 10
+var PROBE_BYTES = 256 * 1024
+
+// Runs a script in a login shell, for at most PROBE_SECONDS and PROBE_BYTES.
+// It prints everything or nothing: late or oversized output is dropped here,
+// before it reaches the shell's memory. timeout stops the helpers too.
+function probeCommand(script, args) {
+  return ["timeout", "-k", "2", String(PROBE_SECONDS), "bash", "-c",
+    'max=$1; shift\n' +
+    'out=$(bash -lc "$@" | head -c "$((max + 1))")\n' +
+    'LC_ALL=C\n' +
+    '(( ${#out} <= max )) && printf "%s\\n" "$out"',
+    "bash", String(PROBE_BYTES), script, "bash"].concat(args || [])
+}
+
+// Makes the state file if there is none. ln never replaces or follows what is
+// already at that name, so a dangling link or a file made meanwhile is safe.
+function stateSetupCommand(dir) {
+  return ["bash", "-c",
+    'mkdir -p -- "$1" || exit\n' +
+    'file=$1/state.json\n' +
+    'if [[ ! -e $file && ! -L $file ]]; then\n' +
+    '  new=$(mktemp -- "$1/.state.XXXXXX") || exit\n' +
+    '  echo "{}" >"$new" && ln -T -- "$new" "$file" 2>/dev/null\n' +
+    '  rm -f -- "$new"\n' +
+    'fi\n' +
+    '[[ -f $file ]]',
+    "bash", dir]
+}
 
 // ---- Omarchy version and its release notes
 
@@ -93,7 +126,7 @@ function parseBindings(raw) {
     if (!map[action]) map[action] = []
     fields[0].slice(0, arrow).split(" / ").forEach(function(chord) {
       var label = chordLabel(chord)
-      if (label && map[action].indexOf(label) < 0) map[action].push(label)
+      if (label && map[action].length < MAX_CHORDS && map[action].indexOf(label) < 0) map[action].push(label)
     })
   })
   return map

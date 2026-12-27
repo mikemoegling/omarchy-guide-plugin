@@ -137,28 +137,33 @@ Item {
 
   Process {
     id: stateSetup
-    command: ["bash", "-c", 'mkdir -p "$1" && { [[ -e $1/state.json ]] || echo "{}" >"$1/state.json"; }', "bash", root.stateDir]
+    command: Model.stateSetupCommand(root.stateDir)
     onExited: function(code) {
       if (code === 0) stateFile.path = root.stateDir + "/state.json"
+      else console.warn("Omarchy Guide: can't use " + root.stateDir + "/state.json, so favorites won't be saved")
       versionProbe.running = true
     }
   }
 
   Process {
     id: versionProbe
-    command: ["bash", "-lc", "omarchy-version"]
+    command: Model.probeCommand("omarchy-version")
     stdout: StdioCollector {
       onStreamFinished: {
+        if (text === "") return
         root.version = Model.releaseVersion(text)
         root.noteFirstRun()
       }
     }
   }
 
+  // A probe that is stopped or prints too much gives "", and what was known
+  // before is kept.
+
   // Prints back each check that holds. The checks come from the catalog.
   Process {
     id: systemProbe
-    command: ["bash", "-lc", `root=$1; shift
+    command: Model.probeCommand(`root=$1; shift
       for check in "$@"; do
         what=\${check#*:}
         case $check in
@@ -167,10 +172,10 @@ Item {
           glob:*) compgen -G "$what" >/dev/null ;;
           *) false ;;
         esac && printf "%s\\n" "$check"
-      done; true`, "bash", root.omarchyPath].concat(Model.neededChecks(root.catalog.entries))
+      done; true`, [root.omarchyPath].concat(Model.neededChecks(root.catalog.entries)))
     stdout: StdioCollector {
       onStreamFinished: {
-        root.present = Model.parseChecks(text)
+        if (text !== "") root.present = Model.parseChecks(text)
         root.probed = true
       }
     }
@@ -178,7 +183,7 @@ Item {
 
   Process {
     id: bindingProbe
-    command: ["bash", "-lc", "omarchy-menu-keybindings --records"]
-    stdout: StdioCollector { onStreamFinished: root.bindings = Model.parseBindings(text) }
+    command: Model.probeCommand("omarchy-menu-keybindings --records")
+    stdout: StdioCollector { onStreamFinished: if (text !== "") root.bindings = Model.parseBindings(text) }
   }
 }
