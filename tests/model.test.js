@@ -79,6 +79,48 @@ test("setting up state never writes through a link or over a file", t => {
     assert.deepEqual(fs.readdirSync(dir), ["state.json"])
   }
   assert.equal(fs.readFileSync(file, "utf8"), "mine\n")
+  // A link to a file that exists, and a link in place of the directory.
+  fs.writeFileSync(outside, "theirs")
+  fs.rmSync(file)
+  fs.symlinkSync(outside, file)
+  assert.notEqual(setup(), 0)
+  assert.equal(fs.readFileSync(outside, "utf8"), "theirs")
+  const elsewhere = path.join(top, "elsewhere")
+  fs.renameSync(dir, elsewhere)
+  fs.rmSync(path.join(elsewhere, "state.json"))
+  fs.symlinkSync(elsewhere, dir)
+  assert.notEqual(setup(), 0)
+  assert.deepEqual(fs.readdirSync(elsewhere), [])
+})
+
+test("saving state replaces a link and leaves its target alone", t => {
+  const top = fs.mkdtempSync(path.join(os.tmpdir(), "guide-test-"))
+  t.after(() => fs.rmSync(top, { recursive: true }))
+  const dir = path.join(top, "state dir"), file = path.join(dir, "state.json"), outside = path.join(top, "outside")
+  const save = lines => run(M.stateSaveCommand(dir, lines)).status
+  assert.notEqual(save(["{}"]), 0)
+  fs.mkdirSync(dir)
+  const favorites = Array.from({ length: 500 }, (_, i) => String(i).padEnd(256, "é"))
+  const text = JSON.stringify({ favorites, seenVersion: "$(id) %s" }, null, 2)
+  assert.equal(save(text.split("\n")), 0)
+  assert.equal(fs.readFileSync(file, "utf8"), text + "\n")
+  fs.writeFileSync(outside, "theirs")
+  fs.rmSync(file)
+  fs.symlinkSync(outside, file)
+  assert.equal(save(["{}"]), 0)
+  assert.ok(fs.lstatSync(file).isFile())
+  assert.equal(fs.readFileSync(file, "utf8"), "{}\n")
+  assert.equal(fs.readFileSync(outside, "utf8"), "theirs")
+  assert.deepEqual(fs.readdirSync(dir), ["state.json"])
+  // Nothing is left behind when it can't be put in place.
+  fs.rmSync(file)
+  fs.mkdirSync(file)
+  assert.notEqual(save(["{}"]), 0)
+  assert.deepEqual(fs.readdirSync(dir), ["state.json"])
+  const elsewhere = path.join(top, "elsewhere")
+  fs.renameSync(dir, elsewhere)
+  fs.symlinkSync(elsewhere, dir)
+  assert.notEqual(save(["{}"]), 0)
 })
 
 test("shortcuts are the user's own", () => {

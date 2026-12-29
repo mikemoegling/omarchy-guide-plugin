@@ -19,6 +19,7 @@ Item {
   property string seenVersion: ""
   property string view: "cards"
   property bool stateLoaded: false
+  property var unsaved: null
   property var present: ({})
   property var bindings: ({})
   property bool probed: false
@@ -91,10 +92,21 @@ Item {
   }
 
   function save() {
-    stateFile.setText(JSON.stringify({ favorites: root.favorites, seenVersion: root.seenVersion, view: root.view }, null, 2) + "\n")
+    root.unsaved = JSON.stringify({ favorites: root.favorites, seenVersion: root.seenVersion, view: root.view }, null, 2).split("\n")
+    writeUnsaved()
+  }
+
+  // One write at a time. A change made meanwhile waits for the one under way.
+  function writeUnsaved() {
+    if (stateSave.running || !root.unsaved) return
+    stateSave.command = Model.stateSaveCommand(root.stateDir, root.unsaved)
+    root.unsaved = null
+    stateSave.running = true
   }
 
   function loadState() {
+    // What is on disk is about to change; it is read again after the write.
+    if (stateSave.running || root.unsaved) return
     var state = Model.parseState(stateFile.text())
     root.favorites = state.favorites
     root.seenVersion = state.seenVersion
@@ -124,12 +136,11 @@ Item {
   }
 
   // Every monitor's bar has its own copy of the widget; watching the file
-  // keeps them in step.
+  // keeps them in step. It is only read here; stateSave writes it.
   FileView {
     id: stateFile
     path: ""
     watchChanges: true
-    atomicWrites: true
     printErrors: false
     onFileChanged: reload()
     onLoaded: root.loadState()
@@ -142,6 +153,15 @@ Item {
       if (code === 0) stateFile.path = root.stateDir + "/state.json"
       else console.warn("Omarchy Guide: can't use " + root.stateDir + "/state.json, so favorites won't be saved")
       versionProbe.running = true
+    }
+  }
+
+  Process {
+    id: stateSave
+    onExited: function(code) {
+      if (code !== 0) console.warn("Omarchy Guide: couldn't save " + root.stateDir + "/state.json")
+      if (root.unsaved) root.writeUnsaved()
+      else stateFile.reload()
     }
   }
 

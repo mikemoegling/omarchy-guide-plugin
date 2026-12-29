@@ -25,17 +25,31 @@ function probeCommand(script, args) {
 
 // Makes the state file if there is none. ln never replaces or follows what is
 // already at that name, so a dangling link or a file made meanwhile is safe.
+// Fails when the directory or the file is a link: state stays where it belongs.
 function stateSetupCommand(dir) {
   return ["bash", "-c",
-    'mkdir -p -- "$1" || exit\n' +
+    'mkdir -p -- "$1" && [[ ! -L $1 ]] || exit\n' +
     'file=$1/state.json\n' +
     'if [[ ! -e $file && ! -L $file ]]; then\n' +
     '  new=$(mktemp -- "$1/.state.XXXXXX") || exit\n' +
     '  echo "{}" >"$new" && ln -T -- "$new" "$file" 2>/dev/null\n' +
     '  rm -f -- "$new"\n' +
     'fi\n' +
-    '[[ -f $file ]]',
+    '[[ -f $file && ! -L $file ]]',
     "bash", dir]
+}
+
+// Replaces the state file with a new one. A rename takes the place of a link
+// at that name; Qt's own atomic writes would follow it and replace its target.
+// Each line is an argument of its own, to stay under the limit for one.
+function stateSaveCommand(dir, lines) {
+  return ["bash", "-c",
+    '[[ -d $1 && ! -L $1 ]] || exit\n' +
+    'new=$(mktemp -- "$1/.state.XXXXXX") || exit\n' +
+    'printf "%s\\n" "${@:2}" >"$new" && mv -fT -- "$new" "$1/state.json" && exit\n' +
+    'rm -f -- "$new"\n' +
+    'exit 1',
+    "bash", dir].concat(lines)
 }
 
 // ---- Omarchy version and its release notes
