@@ -70,7 +70,7 @@ test("setting up state never writes through a link or over a file", t => {
   assert.notEqual(setup(), 0)
   assert.ok(!fs.existsSync(outside))
   // The name is taken between the check and the write.
-  for (const take of ['ln -s "$OUT" "$file"', 'echo mine >"$file"']) {
+  for (const take of ['ln -s "$OUT" state.json', 'echo mine >state.json']) {
     fs.rmSync(file, { force: true })
     const argv = M.stateSetupCommand(dir)
     argv[2] = argv[2].replace("  echo", "  " + take.replace("$OUT", outside) + "\n  echo")
@@ -121,6 +121,55 @@ test("saving state replaces a link and leaves its target alone", t => {
   fs.renameSync(dir, elsewhere)
   fs.symlinkSync(elsewhere, dir)
   assert.notEqual(save(["{}"]), 0)
+})
+
+test("swapping the state directory can't redirect a write", t => {
+  const top = fs.mkdtempSync(path.join(os.tmpdir(), "guide-test-"))
+  t.after(() => fs.rmSync(top, { recursive: true }))
+  const dir = path.join(top, "state"), moved = path.join(top, "moved"), theirs = path.join(top, "theirs")
+  const swap = `mv -T "${dir}" "${moved}"; ln -s "${theirs}" "${dir}"\n`
+  const commands = { setup: () => M.stateSetupCommand(dir), save: () => M.stateSaveCommand(dir, ["new"]) }
+  for (const [name, command] of Object.entries(commands)) {
+    // Before the directory is entered, after it is checked, and before the file is put in place.
+    for (const [step, stops] of [["above=", true], ["new=", false], [name === "save" ? "printf" : "  echo", false]]) {
+      for (const each of [dir, moved, theirs]) fs.rmSync(each, { recursive: true, force: true })
+      fs.mkdirSync(dir)
+      fs.mkdirSync(theirs)
+      if (name === "save") fs.writeFileSync(path.join(theirs, "state.json"), "theirs")
+      const before = fs.readdirSync(theirs)
+      const argv = command()
+      assert.ok(argv[2].includes(step))
+      argv[2] = argv[2].replace(step, () => swap + step)
+      assert.equal(run(argv).status !== 0, stops, name + " " + step)
+      assert.ok(fs.lstatSync(dir).isSymbolicLink())
+      assert.deepEqual(fs.readdirSync(theirs), before)
+      if (name === "save") assert.equal(fs.readFileSync(path.join(theirs, "state.json"), "utf8"), "theirs")
+      assert.deepEqual(fs.readdirSync(moved), stops ? [] : ["state.json"])
+    }
+  }
+})
+
+test("the state directory is the user's alone", t => {
+  const top = fs.mkdtempSync(path.join(os.tmpdir(), "guide-test-"))
+  t.after(() => fs.rmSync(top, { recursive: true }))
+  const real = path.join(top, "real"), dir = path.join(top, "link", "state")
+  const mode = () => fs.statSync(dir).mode & 0o777
+  fs.mkdirSync(real)
+  fs.symlinkSync(real, path.join(top, "link"))
+  assert.equal(run(M.stateSetupCommand(dir)).status, 0)
+  assert.equal(mode(), 0o700)
+  for (const command of [M.stateSetupCommand(dir), M.stateSaveCommand(dir, ["{}"])]) {
+    fs.chmodSync(dir, 0o777)
+    assert.equal(run(command).status, 0)
+    assert.equal(mode(), 0o755)
+  }
+  assert.notEqual(run(M.stateSaveCommand("relative/state", ["{}"])).status, 0)
+  // Someone else's directory, even one that anybody can write to.
+  if (process.getuid() !== 0) {
+    assert.notEqual(run(M.stateSetupCommand("/tmp")).status, 0)
+    assert.notEqual(run(M.stateSaveCommand("/tmp", ["{}"])).status, 0)
+    assert.ok(!fs.existsSync("/tmp/state.json"))
+  }
 })
 
 test("shortcuts are the user's own", () => {

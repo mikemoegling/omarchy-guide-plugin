@@ -23,19 +23,27 @@ function probeCommand(script, args) {
     "bash", String(PROBE_BYTES), script, "bash"].concat(args || [])
 }
 
+// Enters the state directory once and checks where that led, so the scripts
+// below use only names inside it: swapping the path later can't send them
+// elsewhere. It has to be the user's own directory and not a link, though the
+// ones above it may be links. Nobody else may put files in it.
+var ENTER_STATE_DIR =
+  '[[ $1 == /* ]] && cd -P -- "${1%/*}/" || exit 1\n' +
+  'above=$(env pwd -P) && cd -P -- "./${1##*/}" || exit 1\n' +
+  '[[ $(env pwd -P) == "${above%/}/${1##*/}" && -O . ]] && chmod go-w . || exit 1\n'
+
 // Makes the state file if there is none. ln never replaces or follows what is
 // already at that name, so a dangling link or a file made meanwhile is safe.
-// Fails when the directory or the file is a link: state stays where it belongs.
+// Fails when the file is a link or someone else's.
 function stateSetupCommand(dir) {
   return ["bash", "-c",
-    'mkdir -p -- "$1" && [[ ! -L $1 ]] || exit\n' +
-    'file=$1/state.json\n' +
-    'if [[ ! -e $file && ! -L $file ]]; then\n' +
-    '  new=$(mktemp -- "$1/.state.XXXXXX") || exit\n' +
-    '  echo "{}" >"$new" && ln -T -- "$new" "$file" 2>/dev/null\n' +
-    '  rm -f -- "$new"\n' +
+    'mkdir -p -m 700 -- "$1" || exit 1\n' + ENTER_STATE_DIR +
+    'if [[ ! -e state.json && ! -L state.json ]]; then\n' +
+    '  new=$(mktemp ./.state.XXXXXX) || exit 1\n' +
+    '  echo "{}" >"$new" && ln -T "$new" state.json 2>/dev/null\n' +
+    '  rm -f "$new"\n' +
     'fi\n' +
-    '[[ -f $file && ! -L $file ]]',
+    '[[ -f state.json && ! -L state.json && -O state.json ]]',
     "bash", dir]
 }
 
@@ -43,11 +51,10 @@ function stateSetupCommand(dir) {
 // at that name; Qt's own atomic writes would follow it and replace its target.
 // Each line is an argument of its own, to stay under the limit for one.
 function stateSaveCommand(dir, lines) {
-  return ["bash", "-c",
-    '[[ -d $1 && ! -L $1 ]] || exit\n' +
-    'new=$(mktemp -- "$1/.state.XXXXXX") || exit\n' +
-    'printf "%s\\n" "${@:2}" >"$new" && mv -fT -- "$new" "$1/state.json" && exit\n' +
-    'rm -f -- "$new"\n' +
+  return ["bash", "-c", ENTER_STATE_DIR +
+    'new=$(mktemp ./.state.XXXXXX) || exit 1\n' +
+    'printf "%s\\n" "${@:2}" >"$new" && mv -fT "$new" state.json && exit\n' +
+    'rm -f "$new"\n' +
     'exit 1',
     "bash", dir].concat(lines)
 }
